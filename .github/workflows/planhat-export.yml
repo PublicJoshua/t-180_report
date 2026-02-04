@@ -1,0 +1,105 @@
+name: Planhat Company Export
+
+on:
+  workflow_dispatch:
+    inputs:
+      company_id:
+        description: 'Planhat Company ID'
+        required: true
+        type: string
+
+jobs:
+  export-company-data:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      
+      - name: Run Planhat Export
+        env:
+          PLANHAT_TENANT: ${{ secrets.PLANHAT_TENANT }}
+          PLANHAT_COOKIE: ${{ secrets.PLANHAT_COOKIE }}
+          COMPANY_ID: ${{ inputs.company_id }}
+        run: |
+          #!/bin/bash
+          
+          echo "Fetching data for Company ID: ${COMPANY_ID}"
+          
+          # 1. Fetch Company Data
+          company_raw=$(curl -s -X GET "https://api.planhat.com/companies/${COMPANY_ID}" \
+           -H "ph-active-tenant: ${PLANHAT_TENANT}" \
+           -b "phAuth-${PLANHAT_TENANT}=${PLANHAT_COOKIE}")
+          
+          # 2. Fetch Opportunity Data
+          opp_raw=$(curl -s -X GET "https://api.planhat.com/opportunities?companyId=${COMPANY_ID}" \
+           -H "ph-active-tenant: ${PLANHAT_TENANT}" \
+           -b "phAuth-${PLANHAT_TENANT}=${PLANHAT_COOKIE}")
+          
+          # 3. Process with JQ
+          jq -n --argjson comp "$company_raw" --argjson opp "$opp_raw" '
+           def clean(text): (text // "" | gsub("<[^>]*>"; "") | gsub("&#39;"; "'\''") | gsub("&quot;"; "\"") | gsub("&amp;"; "&"));
+            # Handle opportunity logic: check if it is an array, pick first, otherwise check if it is an object
+           ($opp | if type == "array" then .[0] else . end) as $target_opp |
+          
+           {
+             "company_data": {
+               "company_name": $comp.name,
+               "custom_fields": ($comp.custom | {
+                 "Account Next Steps": clean(."Account Next Steps"),
+                 "RBAC Configured",
+                 "Tenure (Days)",
+                 "Days Until Renewal",
+                 "# Open Critical SHI WARP Tasks",
+                 "# Open MAU WARP Tasks",
+                 "# Open WL WARP Tasks",
+                 "# Open Potential Integrations WARP Tasks",
+                 "# Open WARP Tasks",
+                 "Enabled Automation Rules",
+                 "Enabled Connectors",
+                 "MAU",
+                 "Over Usage - over 120%",
+                 "Projects",
+                 "SSO Configured",
+                 "Under Usage - 20% to 50%",
+                 "Under Usage - under 20%",
+                 "Workload Usage %",
+                 "# Open CNAPP WARP Task",
+                 "Code Usage %",
+                 "Defend Usage %",
+                 "Sensor Usage %"
+               })
+             },
+             "opportunity_data": {
+               "opportunity_name": ($target_opp.name // "No Opportunity Found"),
+               "custom_fields": {
+                 "Next Step": clean($target_opp.custom."Next Step")
+               }
+             }
+           }
+          ' > "company_output.json"
+          
+          echo "Success! Parsed and filtered data saved to company_output.json"
+          
+          # Display the output for logs
+          echo "=== Company Export Results ==="
+          cat company_output.json
+      
+      - name: Upload Company Data
+        uses: actions/upload-artifact@v4
+        with:
+          name: company-data-${{ inputs.company_id }}
+          path: company_output.json
+          retention-days: 30
+      
+      - name: Summary
+        run: |
+          echo "## ✅ Export Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Company ID:** ${{ inputs.company_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Download the JSON artifact from the workflow run artifacts section." >> $GITHUB_STEP_SUMMARY
+

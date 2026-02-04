@@ -1,0 +1,14 @@
+# Output files from Planhat export
+company_output.json
+company_*_output.json
+
+# macOS
+.DS_Store
+
+# Editor directories and files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
